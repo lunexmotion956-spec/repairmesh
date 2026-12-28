@@ -1,0 +1,14 @@
+{
+  "name": "repairmesh",
+  "version": "0.3.0-alpha.1",
+  "description": "Repair desk and partner referrals for independent workshops",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {"node": ">=24"},
+  "scripts": {
+    "build": "node scripts/embed.mjs",
+    "start": "node scripts/embed.mjs && node scripts/local.mjs",
+    "test": "node scripts/embed.mjs && node check.mjs && node scripts/smoke.mjs"
+  }
+}
