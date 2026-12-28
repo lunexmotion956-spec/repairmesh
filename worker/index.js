@@ -9,11 +9,11 @@ async function hash(password,salt){
  const key=await crypto.subtle.importKey('raw',bytes(password),'PBKDF2',false,['deriveBits'])
  return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:bytes(salt),iterations:100000,hash:'SHA-256'},key,256))
 }
-const view=s=>({code:s.code,version:s.version,data:JSON.parse(s.workspace)})
+const view=s=>({code:s.code,passwordAccount:!s.google_sub,version:s.version,data:JSON.parse(s.workspace)})
 const text=x=>typeof x==='string'&&x.length<=5000
 const int=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e9
 function valid(w){
- return text(w.shop)&&w.shop.trim()&&w.shop.length<=80&&
+ return w && (w.lastTicket===undefined||int(w.lastTicket)) && text(w.shop)&&w.shop.trim()&&w.shop.length<=80&&
  ['jobs','parts','partners','guides'].every(k=>Array.isArray(w[k]))&&
  w.parts.every(p=>p&&text(p.name)&&text(p.supplier)&&int(p.stock)&&int(p.low))&&
  w.partners.every(p=>p&&text(p.name)&&text(p.skill)&&text(p.contact))&&
@@ -42,7 +42,8 @@ async function handle(req,env){
 
  const raw=await req.text()
  if(bytes(raw).length>90000)return fail('Pilot workspace size exceeded. Export records first.',413)
- const body=raw?JSON.parse(raw):{}
+ let body
+ try{body=raw?JSON.parse(raw):{}}catch{return fail("Invalid JSON")}
  if(!body||typeof body!=='object')return fail('Invalid form')
  const now=Math.floor(Date.now()/1000)
  if(path==='/api/admin')return manage(DB,sql,method,body,now,env.GOOGLE_WEB_CLIENT_ID)
@@ -56,6 +57,26 @@ async function handle(req,env){
   await DB.batch([sql('DELETE FROM google_challenges WHERE expires<=?',now),sql('INSERT INTO google_challenges VALUES(?,?)',nonce,now+600)])
   return reply({enabled:true,client,nonce},200,'__Host-rmg='+nonce+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600')
  }
+ const bucket=String(Math.floor(now/300))
+ async function limited(key,max){
+  const rate=await sql('INSERT INTO attempts VALUES(?,1) ON CONFLICT(bucket) DO UPDATE SET total=total+1 RETURNING total',bucket+key).first()
+  return rate.total>max
+ }
+ if(method==='POST'&&path==='/api/auth/recover'){
+  const {login,recovery,password,confirmPassword}=body
+  if(!text(password)||password.length<12||password.length>120||password!==confirmPassword)return fail('Use matching passwords of 12 to 120 characters.')
+  if(!text(login)||!text(recovery)||!/^[a-f0-9]{32}$/i.test(recovery))return fail('Check your login and recovery code.',401)
+  if(await limited(':reset',30))return fail('Try again in five minutes.',429)
+  const name=login.toLowerCase(),proof=await token(recovery.toLowerCase())
+  const shop=await sql("SELECT code FROM shops WHERE (login=? OR email=?) AND recovery_hash=? AND google_sub IS NULL AND status='Active'",name,name,proof).first()
+  if(!shop)return fail('Check your login and recovery code.',401)
+  const salt=uuid(),digest=await hash(password,salt)
+  const [changed]=await DB.batch([
+   sql("UPDATE shops SET salt=?,digest=?,recovery_hash=NULL WHERE code=? AND recovery_hash=? AND status='Active' AND google_sub IS NULL RETURNING code",salt,digest,shop.code,proof),
+   sql('DELETE FROM sessions WHERE code=? AND EXISTS(SELECT 1 FROM shops WHERE code=? AND salt=?)',shop.code,shop.code,salt)
+  ])
+  return changed.results.length?reply({ok:true},200,cookie('')):fail('Check your login and recovery code.',401)
+ }
  if(method==='POST'&&['/api/auth/register','/api/auth/login','/api/auth/google'].includes(path)){
   const {login,password,shop}=body,google=path.endsWith('google')
   const register=path.endsWith('register')||(google&&body.register===true)
@@ -65,9 +86,7 @@ async function handle(req,env){
    if(register&&(!emailOK(body.email)||body.email!==body.email.trim()))return fail('Enter a valid email address')
    if(register&&body.confirmPassword!==password)return fail('Passwords do not match')
   }
-  const bucket=Math.floor(now/300)
-  const rate=await sql('INSERT INTO attempts VALUES(?,1) ON CONFLICT(bucket) DO UPDATE SET total=total+1 RETURNING total',String(bucket)).first()
-  if(rate.total>30)return fail('Please try again in five minutes',429)
+  if(await limited('',30))return fail('Please try again in five minutes',429)
   const identity=google?await googleIdentity(req,sql,body.credential,now,env):null
   if(google&&!identity)return fail('Google verification failed. Reopen the form and try again.',401)
   const email=identity?.email||(register?body.email.toLowerCase():null)
@@ -80,14 +99,19 @@ async function handle(req,env){
    const policy=(await sql('SELECT registration FROM control WHERE singleton=1').first())?.registration||'Open'
    if(policy==='Closed')return fail('Registration paused by the owner',403)
    if(s)return fail('Account already registered. Please sign in.',409)
-   s={code:uuid().slice(0,12),version:0,workspace:JSON.stringify({shop:shop.trim(),jobs:[],partners:[],guides:[],parts:[]})}
+   s={google_sub:identity?.sub,code:uuid().slice(0,12),version:0,workspace:JSON.stringify({shop:shop.trim(),jobs:[],partners:[],guides:[],parts:[]})}
    const added=await sql('INSERT OR IGNORE INTO shops(code,login,salt,digest,workspace,status,email,google_sub) VALUES(?,?,?,?,?,?,?,?)',s.code,name,salt,digest,s.workspace,policy==='Open'?'Active':'Pending',email,identity?.sub||null).run()
    if(!added.meta.changes)return fail('Email or login already used. Sign in with the original method.',409)
    if(policy!=='Open')return fail('Registration received. Sign in after owner approval.',403)
   }else if(!s||(!google&&(s.google_sub||s.digest!==digest)))return fail('Invalid login',401)
   if(s.status&&s.status!=='Active')return fail(s.status==='Pending'?'Waiting for approval':'Shop suspended',403)
   const sid=uuid()+uuid()
-  await DB.batch([sql('DELETE FROM sessions WHERE expires<=? OR token=?',now,await token(session)),sql('INSERT INTO sessions VALUES(?,?,?)',await token(sid),s.code,now+28800),sql('DELETE FROM attempts WHERE bucket<>?',String(bucket))])
+  const [,issued]=await DB.batch([
+   sql('DELETE FROM sessions WHERE expires<=? OR token=?',now,await token(session)),
+   sql("INSERT INTO sessions SELECT ?,code,? FROM shops WHERE code=? AND digest=? AND status='Active' RETURNING code",await token(sid),now+28800,s.code,digest),
+   sql('DELETE FROM attempts WHERE CAST(bucket AS INTEGER)<?',Number(bucket))
+  ])
+  if(!issued.results.length)return fail('Sign in again',401)
   return reply(view(s),200,cookie(sid))
  }
  if(path==='/api/logout'&&method==='POST'){
@@ -99,10 +123,45 @@ async function handle(req,env){
  if(!s)return fail('Sign in again',401)
  if(path==='/api/shop'&&method==='GET')return reply(view(s))
  if(req.headers.get('X-Shop')!==s.code)return fail('Account changed. Reload.',409)
+ if(path==='/api/recovery'&&method==='POST'){
+  if(s.google_sub)return fail('Use Google account recovery.',403)
+  if(await limited(':issue:'+s.code,5))return fail('Try again in five minutes.',429)
+  if(!text(body.password)||body.password.length>120||await hash(body.password,s.salt)!==s.digest)return fail('Check your current password.',401)
+  const recovery=uuid()
+  const result=await sql("UPDATE shops SET recovery_hash=? WHERE code=? AND digest=? AND status='Active'",await token(recovery),s.code,s.digest).run()
+  return result.meta.changes?reply({recovery}):fail('Sign in again',401)
+ }
+ const highest=w=>Math.max(w.lastTicket||0,...w.jobs.map(j=>j.id))
+ async function save(workspace,expected){
+  const stale=()=>fail('Another edit was saved. Reload and reapply.',409)
+  if(expected!==s.version)return stale()
+  if(bytes(workspace).length>90000)return fail('Workspace too large to restore.',413)
+  const [,saved]=await DB.batch([
+   sql("INSERT INTO snapshots SELECT code,version,workspace,? FROM shops WHERE code=? AND version=? AND digest=? AND status='Active'",now,s.code,expected,s.digest),
+   sql("UPDATE shops SET workspace=?,version=version+1 WHERE code=? AND version=? AND digest=? AND status='Active' RETURNING version",workspace,s.code,expected,s.digest),
+   sql('DELETE FROM snapshots WHERE code=? AND version<(SELECT version-10 FROM shops WHERE code=?)',s.code,s.code)
+  ])
+  return saved.results.length?reply({version:expected+1}):stale()
+ }
  if(path==='/api/shop'&&method==='PUT'){
-  if(!valid(body))return fail('Check your ticket and inventory values.')
-  const saved=await sql('UPDATE shops SET workspace=?,version=version+1 WHERE code=? AND version=?',raw,s.code,url.searchParams.get('version')).run()
-  return saved.meta.changes?reply({version:s.version+1}):fail('Another edit was saved. Reload and reapply.',409)
+  if(!valid(body)||highest(body)<highest(view(s).data))return fail('Check your ticket and inventory values.')
+  return save(raw,url.searchParams.has('version')?Number(url.searchParams.get('version')):null)
+ }
+ if(path==='/api/backups'&&method==='GET'){
+  const rows=await sql('SELECT version,created,workspace FROM snapshots WHERE code=? ORDER BY version DESC LIMIT 10',s.code).all()
+  return reply(rows.results.map(({version,created,workspace})=>{
+   const w=JSON.parse(workspace)
+   return {version,created,repairs:w.jobs.length,parts:w.parts.length,partners:w.partners.length,guides:w.guides.length}
+  }))
+ }
+ if(path==='/api/backups/restore'&&method==='POST'){
+  if(!int(body.version)||!int(body.expected))return fail('Choose a revision.')
+  const row=await sql('SELECT workspace FROM snapshots WHERE code=? AND version=?',s.code,body.version).first()
+  if(!row)return fail('Backup unavailable.',404)
+  const w=JSON.parse(row.workspace)
+  if(!valid(w))return fail('Invalid backup.')
+  if(highest(w)<highest(view(s).data))w.lastTicket=highest(view(s).data)
+  return save(JSON.stringify(w),body.expected)
  }
  if(path==='/api/network'&&method==='GET'){
   return reply((await sql('SELECT * FROM requests WHERE sender=? OR recipient=? ORDER BY rowid DESC',s.code,s.code).all()).results)

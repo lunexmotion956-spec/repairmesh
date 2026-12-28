@@ -1,3 +1,5 @@
+import {copyDatabase} from './backup.mjs'
+import {DatabaseSync} from 'node:sqlite'
 import {preview} from './local.mjs'
 import {once} from 'node:events'
 import {mkdtempSync,rmSync} from 'node:fs'
@@ -32,5 +34,17 @@ try {
       await once(server,'close')
     }
   }
+  const source=join(dir,'test.sqlite'),copy=join(dir,'copy.sqlite'),restored=join(dir,'restored.sqlite')
+  const original=new DatabaseSync(source)
+  original.prepare('INSERT INTO sessions VALUES(?,?,?)').run('test',code,9999999999)
+  original.close()
+  await copyDatabase(source,copy)
+  await assert.rejects(copyDatabase(source,copy),{code:'EEXIST'})
+  await copyDatabase(copy,restored)
+  const check=new DatabaseSync(restored,{readOnly:true})
+  assert.equal(check.prepare('SELECT code FROM shops').get().code,code)
+  assert.equal(check.prepare('SELECT count(*) AS n FROM sessions').get().n,0)
+  check.close()
+  console.log('PASS SQLite copy, overwrite prevention, restore and cleared sessions')
   console.log('PASS local HTTP registration, cookies, restart, email login, admin isolation and logout')
 } finally {rmSync(dir,{recursive:true,force:true})}

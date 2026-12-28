@@ -88,8 +88,32 @@ Run `npm test` on Node 24. This builds the Worker, exercises SQLite, uses simula
 
 The local server keeps data in data/workshop.sqlite. Browser-local records are separate. Exported JSON contains private information. Keep databases and exports outside commits. Changing computers does not migrate existing browser data.
 
-The pilot uses a 90 KB workspace limit per shop. Password registration does not verify email ownership. No password recovery, backup restore, real billing or tax invoice generation is included. This alpha has no public production deployment recipe. See [SECURITY.md](SECURITY.md) before adapting it to a hosted environment.
+The pilot uses a 90 KB workspace limit per shop. Password registration does not verify email ownership. Billing and tax invoices are outside this pilot. This alpha has no public production deployment recipe. See [SECURITY.md](SECURITY.md) before adapting it to a hosted environment.
 
 ## Contributing and licensing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Original project code carries the [MIT license](LICENSE). The offline QR encoder in workshop.html comes from the qrcode-terminal adaptation of Kazuhiko Arase’s QRCode for JavaScript. Its notices are embedded and preserved in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
+## Recover a shop account
+
+For password accounts, open **Settings → Generate recovery code** while signed in. Confirm the current password and save the code privately. Generating another one replaces it. Choose **Forgot password?** on the sign-in page with your login or email and code. Resetting signs out all sessions for that shop. Generate another code after signing in. Without a previously saved code there is no self-service reset. Google accounts use Google's recovery process.
+
+## Restore shop records
+
+For signed-in shops, each save keeps the preceding workspace in the same database. **Settings → Restore backup** shows the most recent ten revisions with record counts. Restoring also saves the current version. This covers the shop name, repairs, stock, partners and guides. Referrals and account settings stay unchanged. Check outstanding referrals after restoring an older revision. History starts with the first save after migration. Browser-only records and JSON exports are outside this feature. A separate database backup is necessary for disaster recovery.
+
+### Local SQLite backup and restore
+
+After running the current local server at least once, run the following command from the repository root with Node 24. Choose a new filename each time.
+
+```sh
+node scripts/backup.mjs data/workshop.sqlite data/backup-01.sqlite
+```
+
+Keep a protected copy on a separate device. To restore, stop the local server and run the command below. It verifies the new copy and refuses to overwrite an existing file.
+
+```sh
+node scripts/backup.mjs data/backup-01.sqlite data/restored.sqlite
+```
+
+Move the original database and any matching WAL, SHM and journal files together to a safe location before renaming the restored copy to workshop.sqlite in data/. Restart with npm start. Review permissions and credentials before use. The copy clears sessions and pending Google challenges. It includes every shop, password hashes and historical recovery state. This command applies only to local SQLite.

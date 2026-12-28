@@ -1668,7 +1668,9 @@ async function runAction(fn){
  busy=true
  try{await fn()}catch(e){alert(e.message)}finally{busy=false}
 }
+let passwordAccount=false
 function openAccount(s){
+ passwordAccount=s.passwordAccount
  account=s.code;version=s.version;db=s.data;dlg.close();go(0)
 }
 function login(register=false){
@@ -1696,6 +1698,7 @@ function authPage(register){
  <button class="primary full" type="submit">${title}</button></div></details>
  <div class="full" role="alert" id="problem"></div>
  </form>
+ ${register?'':'<button type="button" onclick="forgot()">Forgot password?</button>'}
  <a href="${register?'/login':'/register'}">${tr(register?'Sign in':'Register shop')}</a></section>`
  $('h1').textContent=title
  const form=$('#access'),shop=form.elements.shop,progress=$('#progress'),assist=$('#assist'),mount=$('#provider')
@@ -1908,8 +1911,45 @@ function render(){
   html+='<article><div><b>'+esc(r.name)+'</b><small style="white-space:pre-wrap">'+esc([r.supplier,r.skill,r.contact,r.notes].filter(Boolean).join(' · '))+'</small></div>'+(page===2?'<em class="'+(r.stock<=r.low?'wait':'ready')+'">'+r.stock+' in stock'+(r.stock<=r.low?' · Reorder':'')+'</em>':'')+'<button onclick="record('+i+')">Edit</button></article>'
  })
  if(page===6)html=network()
- if(page===5)html='<section><h2>'+esc(db.shop)+'</h2><p>'+(account?'Cloud workspace':sample?'Demo records are separate. Choose Open local shop to start with an empty desk or return to saved jobs.':'Data stays in this browser. Use one tab at a time. There is no login or cloud sync.')+'</p><button onclick="renameShop()">Rename shop</button> <button onclick="backup()">Export JSON</button><hr><p>Exports include customer details. Keep them private. This prototype does not import backups.</p></section>'
+ if(page===5)html='<section><h2>'+esc(db.shop)+'</h2><p>'+(account?'Cloud workspace':sample?'Demo records are separate. Choose Open local shop to start with an empty desk or return to saved jobs.':'Data stays in this browser. Use one tab at a time. There is no login or cloud sync.')+'</p><button onclick="renameShop()">Rename shop</button> <button onclick="backup()">Export JSON</button><hr><p>Exports include customer details. Keep them private. JSON files cannot be imported.</p></section>'+(account?securitySettings():'')
  $('#list').innerHTML=html||'<section>No matching records. Clear the filters or add an entry above.</section>'
+}
+function securitySettings(){
+ return '<section><h2>Recovery and backups</h2>'+
+ (passwordAccount?'<p>Save a one-time code now in case you forget your password.</p><button onclick="issueCode()">Generate recovery code</button>':'<p>Use Google to recover your Google account.</p>')+
+ '<p>Each save keeps the previous workspace. Up to 10 revisions are available.</p><button onclick="backups()">Restore backup</button></section>'
+}
+function issueCode(){
+ show('Generate recovery code','<p>This replaces your previous code.</p>'+field('password','Current password','','type=password required autocomplete=current-password'),fields=>runAction(async()=>{
+  const result=await api('recovery','POST',fields)
+  show('Save this code now','<p>Store this one-time code in your password manager. It will only appear once.</p><input aria-label="Recovery code" readonly onclick="this.select()" value="'+esc(result.recovery)+'">')
+ }))
+}
+dlg.addEventListener('close',()=>{if(!dlg.open)$('#content').replaceChildren()})
+function forgot(){
+ show('Reset password','<p>Use the code you saved in Settings. Google users should recover access through Google.</p>'+
+ field('login','Email or login','','required autocomplete=username')+
+ field('recovery','Recovery code','','type=password required autocomplete=off')+
+ field('password','New password (12+ characters)','','type=password required minlength=12 autocomplete=new-password')+
+ field('confirmPassword','Confirm password','','type=password required minlength=12 autocomplete=new-password'),fields=>runAction(async()=>{
+  await api('auth/recover','POST',fields)
+  alert('Password changed. Sign in and generate a fresh recovery code in Settings.')
+  login()
+ }))
+}
+function backups(){
+ runAction(async()=>{
+  const rows=await api('backups')
+  show('Restore backup',rows.length?'<p>Restoring replaces shop records and saves your current revision. Account access and network referrals stay unchanged.</p>'+rows.map(r=>
+   '<section><b>Revision '+r.version+'</b> · '+esc(new Date(r.created*1000).toLocaleString())+
+   '<p>'+r.repairs+' repairs · '+r.parts+' parts · '+r.partners+' partners · '+r.guides+' guides</p><button onclick="restoreRevision('+r.version+')">Restore revision '+r.version+'</button></section>').join(''):'<p>No backups yet. Your first saved change creates one.</p>')
+ })
+}
+function restoreRevision(revision){
+ if(confirm('Replace your current workspace with revision '+revision+'?'))runAction(async()=>{
+  await api('backups/restore','POST',{version:revision,expected:version})
+  location.reload()
+ })
 }
 function backup(){
  const a=document.createElement('a')
@@ -1923,7 +1963,7 @@ function renameShop(){
 }
 function show(title,html,save){
  $('#content').innerHTML='<div class="row actions"><h2>'+title+'</h2><button onclick="dlg.close()">Close</button></div>'+(save?'<form>'+html+'<button class="primary full">Save</button></form>':html)
- if(save)$('form').onsubmit=e=>{
+ if(save)$('#content form').onsubmit=e=>{
   e.preventDefault()
   const fields=Object.fromEntries(new FormData(e.target))
   for(const k in fields)if(k!=='password'&&k!=='confirmPassword')fields[k]=fields[k].trim()
@@ -1985,7 +2025,7 @@ function ticket(i){
    part.stock-=x.qty
   }
   if(!x.partner)x.referral=''
-  x.id=j.id??((db.jobs[0]?.id||0)+1)
+  x.id=j.id??(Math.max(db.lastTicket||0,...db.jobs.map(t=>t.id))+1)
   x.opened=j.opened||date();x.closed=x.status==='Delivered'?date():''
   if(j.id)d.jobs[i]=x
   else d.jobs.unshift(x)
