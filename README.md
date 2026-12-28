@@ -8,6 +8,10 @@
 
 RepairMesh helps independent repair shops track jobs, reserve parts and refer specialist work to a partner without sharing customer contact details.
 
+### [Try the interactive demo ↗](https://repairmesh-demo.cottongenet4.chatgpt.site)
+
+No registration required. Follow ticket **#104** to reserve a USB-C port, mark the phone ready and record a simulated payment. Open **Network** to try a partner referral. Changes stay in your browser tab. Choose **Reset demo → Restore examples** to start over.
+
 **v0.3.0-alpha.1** · Use fictional data. English with partial Gujarati and Hindi translations.
 
 [Run locally](#run-locally) · [Try a referral](#try-a-referral) · [Report a bug](https://github.com/lunexmotion956-spec/repairmesh/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/lunexmotion956-spec/repairmesh/issues/new?template=feature_request.yml)
