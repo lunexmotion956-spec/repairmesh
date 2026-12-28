@@ -9,6 +9,6 @@
   "scripts": {
     "build": "node scripts/embed.mjs",
     "start": "node scripts/embed.mjs && node scripts/local.mjs",
-    "test": "node scripts/embed.mjs && node check.mjs && node scripts/smoke.mjs"
+    "test": "node scripts/embed.mjs && node check.mjs && node scripts/smoke.mjs && cd portal && node check.mjs"
   }
 }

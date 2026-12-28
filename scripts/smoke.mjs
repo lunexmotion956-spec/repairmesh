@@ -37,7 +37,7 @@ try {
   const source=join(dir,'test.sqlite'),copy=join(dir,'copy.sqlite'),restored=join(dir,'restored.sqlite')
   const original=new DatabaseSync(source)
   original.prepare('INSERT INTO sessions VALUES(?,?,?)').run('test',code,9999999999)
-  original.prepare('INSERT INTO tracking VALUES(?,?,?,?)').run(code,1,'fixture',9999999999)
+  original.prepare('INSERT INTO tracking(code,ticket,proof,expires) VALUES(?,?,?,?)').run(code,1,'fixture',9999999999)
   original.close()
   await copyDatabase(source,copy)
   await assert.rejects(copyDatabase(source,copy),{code:'EEXIST'})

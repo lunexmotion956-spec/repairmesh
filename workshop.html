@@ -26,10 +26,15 @@ dialog::backdrop{background:#10213799}form{margin-top:15px}.full{grid-column:1/-
 .auth h1{margin-top:18px}.auth a{color:#006759}.auth summary{cursor:pointer;font-weight:600}.auth details{border-top:1px solid #dae0ea;padding-top:15px}
 .fields{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px}
 #identity{min-width:0}#provider{min-height:44px}#progress,#assist{font-size:13px;color:#486078}#assist p{margin-top:10px}#assist button{padding:7px 10px;font-size:13px}#problem{color:#a72e19}#problem:empty{display:none}
+.warning{margin:14px 0;background:#fff5df;border-color:#efdaaa;color:#704600}
+.stagebar{display:grid;grid-template-columns:minmax(115px,1fr) 3fr 3em;gap:10px;align-items:center;padding:9px 0}
+.stagebar progress{width:100%;height:18px;accent-color:#007767}.stagebar b{text-align:right}
+.report section{margin-top:0!important;overflow-wrap:anywhere}.report b{font-variant-numeric:tabular-nums}
+@media(max-width:660px){.report b{font-size:19px}.stagebar{grid-template-columns:115px 1fr 2em}}
 </style>
 <header><div><svg viewBox="0 0 36 36" fill="none" stroke="#63dfbf" stroke-width="3"><path d="M6 10l12 7 12-7M6 10v15l12 7 12-7V10L18 3zM18 17v15M12 6l12 8"/></svg><b>RepairMesh</b><select id=language aria-label="Language" style="color:#13273c" onchange="localStorage.setItem('rm-language',this.value);location.reload()"><option value=en>English</option><option value=gu>ગુજરાતી</option><option value=hi>हिन्दी</option></select><a id=adminlink hidden href="/admin" style="color:#a7eddf;font-weight:600">Super Admin ↗</a><small id=mode></small></div></header>
 <main><nav></nav><div class=row><h1></h1><button class=primary id=add></button></div>
-<div class=stats></div><div class=row id=tools><input id=query type=search placeholder="Search records" aria-label="Search records"><select id=filter aria-label="Filter by status"></select></div>
+<div class=stats></div><div id=alerts></div><div class=row id=tools><input id=query type=search placeholder="Search records" aria-label="Search records"><select id=filter aria-label="Filter by status"></select></div>
 <div id=list></div><footer>RepairMesh Cloud · Private pilot · Use sample data for testing. Export before moving the file or clearing browser data.</footer></main>
 <dialog><div id=content></div></dialog><script>/* QRCode by Kazuhiko Arase, MIT. Node adaptation from qrcode-terminal, Apache 2.0.
 
@@ -1550,6 +1555,10 @@ Add tracking link|ટ્રેકિંગ લિંક ઉમેરો|ट्�
 Revoke link|લિંક રદ કરો|लिंक रद्द करें
 Back to slip|સ્લિપ પર પાછા જાઓ|पर्ची पर वापस जाएँ
 Print / Save as PDF|પ્રિન્ટ / PDF સાચવો|प्रिंट / PDF सहेजें
+Analytics|વિશ્લેષણ|विश्लेषण
+Review low stock|ઓછો જથ્થો જુઓ|कम स्टॉक देखें
+Show all parts|બધા ભાગ જુઓ|सभी पुर्जे देखें
+Business analytics|વ્યવસાય વિશ્લેષણ|व्यवसाय विश्लेषण
 Settings|સેટિંગ્સ|सेटिंग्स
 Network|નેટવર્ક|नेटवर्क
 Repair desk|મરામત ડેસ્ક|मरम्मत डेस्क
@@ -1679,6 +1688,7 @@ async function runAction(fn){
 }
 let passwordAccount=false
 function openAccount(s){
+ feedPending=!!s.pending;publicTracking=!!s.publicTracking
  passwordAccount=s.passwordAccount
  account=s.code;version=s.version;db=s.data;dlg.close();go(0)
 }
@@ -1803,6 +1813,7 @@ function signOut(){
 function saveOnline(next){
  runAction(async()=>{
   const result=await api('shop?version='+version,'PUT',next)
+  feedPending=!!result.pending
   version=result.version;db=next;dlg.close();go(page)
  })
 }
@@ -1844,7 +1855,7 @@ const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const money=p=>'₹'+(p/100).toLocaleString('en-IN',{minimumFractionDigits:p%100?2:0})
 const date=()=>new Date().toLocaleDateString('sv-SE')
 const states=['Received','In repair','Waiting for part','Ready','Delivered','Cancelled']
-const tabs=['Repairs','Customers','Parts','Partners','Guides','Settings','Network']
+const tabs=['Repairs','Customers','Parts','Partners','Guides','Settings','Network','Analytics']
 const empty=()=>({shop:'My workshop',jobs:[],parts:[],partners:[],guides:[]})
 function demo(){
  const d=empty()
@@ -1876,13 +1887,60 @@ function commit(next){
   raw=encoded; db=next;dlg.close();go(page)
  }catch(e){alert('Save failed. '+e.message)}
 }
+let period=30,onlyLow=false,feedPending=false,publicTracking=false
+function lowParts(parts){
+ return parts.map((part,index)=>({...part,index})).filter(p=>p.stock<=p.low).sort((a,b)=>a.stock-b.stock||a.name.localeCompare(b.name))
+}
+function report(jobs,days,today){
+ const start=new Date(today+'T00:00:00Z')
+ start.setUTCDate(start.getUTCDate()-days+1)
+ const since=start.toISOString().slice(0,10)
+ const rows=jobs.filter(j=>!days||(j.opened>=since&&j.opened<=today))
+ const active=rows.filter(j=>j.status!=='Cancelled')
+ const approved=active.filter(j=>j.approval==='Approved')
+ const delivered=active.filter(j=>j.status==='Delivered')
+ const durations=delivered.map(j=>(Date.parse(j.closed)-Date.parse(j.opened))/86400000).filter(n=>Number.isFinite(n)&&n>=0)
+ return {count:rows.length,paid:sum(active,j=>j.paid),due:sum(approved,j=>j.fee-j.paid),
+  delivered:delivered.length,average:durations.length?(sum(durations,n=>n)/durations.length).toFixed(1):'—',
+  stages:states.map(name=>[name,rows.filter(j=>j.status===name).length])}
+}
+function alerts(){
+ const parts=lowParts(db.parts)
+ if(!parts.length)onlyLow=false
+ const warning=account&&feedPending?'<section role="alert" class="warning">Tracking sync pending. Customers may see an old status or a revoked link. <button onclick="retryFeed()">Retry sync</button></section>':''
+ const banner=parts.length&&[0,2,7].includes(page)?'<section class="warning row"><div><b>'+parts.length+(parts.length===1?' part type':' part types')+' at or below reorder level</b><div>'+parts.filter(p=>!p.stock).length+' out of stock</div></div><button onclick="toggleLow()">'+(page===2&&onlyLow?'Show all parts':'Review low stock')+'</button></section>':''
+ return warning+banner
+}
+function toggleLow(){
+ const filter=page!==2||!onlyLow
+ go(2);onlyLow=filter;render()
+}
+function retryFeed(){
+ runAction(async()=>{
+  feedPending=!!(await api('tracking','POST',{action:'retry'})).pending
+  render()
+  alert(feedPending?'Sync still pending. Try again later.':'Tracking synced.')
+ })
+}
+function analytics(){
+ const r=report(db.jobs,period,date())
+ const options=[[7,'Last 7 days'],[30,'Last 30 days'],[90,'Last 90 days'],[0,'All repairs']]
+ const cards=[['Repairs opened',r.count],['Payments recorded',money(r.paid)],['Approved balance',money(r.due)],['Delivered',r.delivered]]
+ return '<section><div class="row"><h2>Repair performance</h2><label>Opened <select onchange="period=Number(this.value);render()">'+
+ options.map(([v,t])=>'<option value="'+v+'" '+(period===v?'selected':'')+'>'+t+'</option>').join('')+
+ '</select></label></div><p>Based on opening date. Payments are current totals on these repairs. Cancelled repairs are excluded from amounts.</p></section>'+
+ '<div class="stats report">'+cards.map(([k,v])=>'<section><small>'+k+'</small><b>'+v+'</b></section>').join('')+'</div>'+
+ '<section><div class="row"><h2>Current stages</h2><span>Average turnaround · '+r.average+' days</span></div>'+
+ (r.count?r.stages.map(([name,n])=>'<div class="stagebar"><span>'+name+'</span><progress max="'+r.count+'" value="'+n+'"></progress><b>'+n+'</b></div>').join(''):'<p>No repairs opened in this period.</p>')+'</section>'
+}
 function go(i){
+ onlyLow=false
  page=i
  $('nav').innerHTML=tabs.map((t,j)=>'<button class="'+(i===j?'on':'')+'" onclick="go('+j+')">'+t+'</button>').join('')
  $('#mode').textContent=account?'● Cloud · '+db.shop:sample?'● Demo data':'● Local shop'
- $('h1').textContent=['Repair desk','Customers','Parts inventory','Partner directory','Repair guides','Workspace','Network'][i]
- $('#add').textContent=['＋ New repair','＋ New repair','＋ Add part','＋ Add partner','＋ Add guide',account?'Sign out':sample?'Open local shop':'Open demo','Refresh'][i]
- $('#add').onclick=()=>i<2?ticket():i<5?record() : i===6?go(6):account?signOut():switchShop()
+ $('h1').textContent=['Repair desk','Customers','Parts inventory','Partner directory','Repair guides','Workspace','Network','Business analytics'][i]
+ $('#add').textContent=['＋ New repair','＋ New repair','＋ Add part','＋ Add partner','＋ Add guide',account?'Sign out':sample?'Open local shop':'Open demo','Refresh','Repair desk'][i]
+ $('#add').onclick=()=>i===7?go(0):i<2?ticket():i<5?record() : i===6?go(6):account?signOut():switchShop()
  $('#query').value=''
  $('#tools').style.display=i>=5?'none':'flex'
  $('#filter').style.display=i===0?'block':'none'
@@ -1893,6 +1951,7 @@ function switchShop(){sample=!sample;localStorage.setItem('repairmesh.mode',samp
 const sum=(rows,fn)=>rows.reduce((a,j)=>a+fn(j),0)
 const dataKey=()=>['jobs','jobs','parts','partners','guides'][page]
 function render(){
+ $('#alerts').innerHTML=alerts()
  const jobs=db.jobs.filter(j=>j.status!=='Cancelled')
  const stats=[['Active repairs',jobs.filter(j=>states.indexOf(j.status)<3).length],['Ready for pickup',jobs.filter(j=>j.status==='Ready').length],['Payments recorded',money(sum(jobs,j=>j.paid))],['Balance due',money(sum(jobs,j=>j.fee-j.paid))]]
  $('.stats').innerHTML=page<2?stats.map(([k,v])=>'<section><small>'+k+'</small><b>'+v+'</b></section>').join(''):''
@@ -1916,10 +1975,11 @@ function render(){
   }
  }
  if(page>=2&&page<=4)db[dataKey()].forEach((r,i)=>{
-  if(!match(r))return
-  html+='<article><div><b>'+esc(r.name)+'</b><small style="white-space:pre-wrap">'+esc([r.supplier,r.skill,r.contact,r.notes].filter(Boolean).join(' · '))+'</small></div>'+(page===2?'<em class="'+(r.stock<=r.low?'wait':'ready')+'">'+r.stock+' in stock'+(r.stock<=r.low?' · Reorder':'')+'</em>':'')+'<button onclick="record('+i+')">Edit</button></article>'
+  if(!match(r)||(page===2&&onlyLow&&r.stock>r.low))return
+  html+='<article><div><b>'+esc(r.name)+'</b><small style="white-space:pre-wrap">'+esc([r.supplier,r.skill,r.contact,r.notes].filter(Boolean).join(' · '))+'</small></div>'+(page===2?'<em class="'+(r.stock<=r.low?'wait':'ready')+'">'+r.stock+' in stock'+(r.stock<=r.low?' · Reorder at '+r.low+' · Add '+(r.low+1-r.stock)+' to clear alert':'')+'</em>':'')+'<button onclick="record('+i+')">Edit</button></article>'
  })
  if(page===6)html=network()
+ if(page===7)html=analytics()
  if(page===5)html='<section><h2>'+esc(db.shop)+'</h2><p>'+(account?'Cloud workspace':sample?'Demo records are separate. Choose Open local shop to start with an empty desk or return to saved jobs.':'Data stays in this browser. Use one tab at a time. There is no login or cloud sync.')+'</p><button onclick="renameShop()">Rename shop</button> <button onclick="backup()">Export JSON</button><hr><p>Exports include customer details. Keep them private. JSON files cannot be imported.</p></section>'+(account?securitySettings():'')
  $('#list').innerHTML=html||'<section>No matching records. Clear the filters or add an entry above.</section>'
 }
@@ -2071,7 +2131,7 @@ function shareRepair(i,link=''){
  show('Customer update','<p>Review the update and choose the customer in WhatsApp. Nothing is sent automatically.</p>'+
   '<textarea aria-label="Customer update" readonly rows="6" onclick="this.select()">'+esc(message)+'</textarea>'+
   '<div class="row"><button onclick="copyUpdate()">Copy update</button><a class="primary" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text='+encodeURIComponent(message)+'">Open WhatsApp</a></div>'+
-  (canTrack?'<hr><h2>Live tracking</h2><p>Only people with site access can open links. Each link lasts 7 days. Creating a new link replaces the previous one.</p>'+
+  (canTrack?'<hr><h2>Live tracking</h2><p>'+(publicTracking?'Anyone with this link can read the repair number, stage and next step.':'Only people with site access can open links.')+' Each link lasts 7 days. Creating a new link replaces the previous one.</p>'+
    '<div class="row">'+(link?'':('<button onclick="tracking('+i+',true)">Add tracking link</button>'))+
    '<button onclick="tracking('+i+',false)">Revoke link</button></div>':
    '<p>Live links require a hosted shop. You can share the dated update here.</p>')+
@@ -2086,7 +2146,10 @@ function tracking(i,issue){
  if(!confirm(issue?'Replace any previous link for this repair?':'Disable the current link for this repair?'))return
  runAction(async()=>{
   const result=await api('tracking','POST',{action:issue?'issue':'revoke',ticket:db.jobs[i].id,version})
-  shareRepair(i,issue?location.origin+'/track#'+result.key:'')
+  feedPending=!!result.pending
+  render()
+  if(feedPending){dlg.close();return alert('Tracking sync failed. Retry sync, then generate a fresh link to share. Previous links may still work.')}
+  shareRepair(i,issue?(result.url||location.origin+'/track#'+result.key):'')
   if(!issue)alert('Tracking link disabled.')
  })
 }

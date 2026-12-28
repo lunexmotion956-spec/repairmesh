@@ -17,3 +17,9 @@ Treat a recovery code like a password. Only its SHA-256 digest is stored. Codes 
 ## Tracking links
 
 The tracking URL holds a bearer token in its fragment. The browser posts the token to the status endpoint. The database stores a digest. Keep request bodies out of logs. A recipient can forward the link. Opening WhatsApp shares the prepared message, including any link, with that service. Confirm the recipient and revoke access when needed. Site access restrictions apply independently. Expired tokens fail at read time and are cleaned up on the next shop save.
+
+## Separate public portal
+
+Deploy portal/worker/index.js with its own empty D1 binding named DB and apply portal/drizzle/0000_status.sql there. Keep the workshop private. Configure the same high-entropy REPAIR_SYNC_KEY secret on both Workers. On the private Worker only, set REPAIR_PORTAL_URL to the trusted HTTPS portal origin without a trailing slash. Never point this setting at a third-party portal. Omit both settings for the original private tracker.
+
+Only newly shared tickets enter the public feed. The private Worker sends a pseudonymous shop channel, revision, link digest, repair number, status and expiry. Old revisions cannot overwrite newer ones. Expiry is enforced at lookup. Entries may remain in storage until a later sync. Sync failures can delay revocation. Retry from the workshop and verify before relying on it. Restoring an entire database or rotating the sync secret requires separately clearing old portal feeds and reissuing links. Never log tokens, request bodies or authorization headers.

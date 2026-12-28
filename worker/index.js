@@ -90,7 +90,6 @@ async function handle(req,env){
  try{body=raw?JSON.parse(raw):{}}catch{return fail("Invalid JSON")}
  if(!body||typeof body!=='object')return fail('Invalid form')
  const now=Math.floor(Date.now()/1000)
- if(path==='/api/admin')return manage(DB,sql,method,body,now,env.GOOGLE_WEB_CLIENT_ID)
  const session=req.headers.get('cookie')?.match(/(?:^|;\s*)__Host-repairmesh=([a-f0-9]{64})(?:;|$)/)?.[1]||''
  const token=async value=>hex(await crypto.subtle.digest('SHA-256',bytes(value)))
  if(path==='/api/track'&&method==='POST'){
@@ -102,6 +101,34 @@ async function handle(req,env){
   const job=JSON.parse(row.workspace).jobs.find(j=>j.id===row.ticket)
   if(!job||!Object.hasOwn(nextSteps,job.status))return unavailable()
   return reply({ticket:job.id,status:job.status,next:nextSteps[job.status]})
+ }
+ const portal=env.REPAIR_PORTAL_URL&&env.REPAIR_SYNC_KEY
+ async function syncPortal(code){
+  if(!portal)return {}
+  const channel=await token(env.REPAIR_SYNC_KEY+':'+code)
+  const [counter,shop,links]=await DB.batch([
+   sql('UPDATE shops SET feed_revision=feed_revision+1,feed_pending=1 WHERE code=? AND (feed_pending=1 OR EXISTS(SELECT 1 FROM tracking WHERE code=? AND shared=1)) RETURNING feed_revision',code,code),
+   sql('SELECT workspace,status FROM shops WHERE code=?',code),
+   sql('SELECT proof,ticket,expires FROM tracking WHERE code=? AND shared=1 AND expires>?',code,now)
+  ])
+  const revision=counter.results[0]?.feed_revision
+  if(!revision)return {channel}
+  const current=shop.results[0]
+  const stages=new Map(JSON.parse(current.workspace).jobs.map(j=>[j.id,j.status]))
+  const entries=current.status==='Active'?links.results.filter(r=>stages.has(r.ticket)).map(r=>({...r,status:stages.get(r.ticket)})):[]
+  try{
+   const response=await fetch(env.REPAIR_PORTAL_URL+'/sync',{method:'POST',redirect:'error',signal:AbortSignal.timeout(6500),
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.REPAIR_SYNC_KEY},body:JSON.stringify({channel,revision,entries})})
+   if(!response.ok||(await response.json()).revision!==revision)throw Error()
+   await sql('UPDATE shops SET feed_pending=0 WHERE code=? AND feed_revision=?',code,revision).run()
+   return {channel}
+  }catch{return {pending:true}}
+ }
+ if(path==='/api/admin'){
+  const result=await manage(DB,sql,method,body,now,env.GOOGLE_WEB_CLIENT_ID)
+  if(result.ok&&method==='POST'&&body.action==='status'&&(await syncPortal(body.code)).pending)
+   return fail('Shop status saved. Tracking update pending. Retry this action.',503)
+  return result
  }
  const cookie=value=>'__Host-repairmesh='+value+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+(value?28800:0)
  if(method==='GET'&&path==='/api/auth/google-config'){
@@ -175,7 +202,7 @@ async function handle(req,env){
  if(!session)return fail('Sign in again',401)
  const s=await sql('SELECT shops.* FROM shops JOIN sessions USING(code) WHERE token=? AND expires>? AND shops.status=?',await token(session),now,'Active').first()
  if(!s)return fail('Sign in again',401)
- if(path==='/api/shop'&&method==='GET')return reply(view(s))
+ if(path==='/api/shop'&&method==='GET')return reply({...view(s),publicTracking:!!portal,pending:!!s.feed_pending})
  if(req.headers.get('X-Shop')!==s.code)return fail('Account changed. Reload.',409)
  if(path==='/api/recovery'&&method==='POST'){
   if(s.google_sub)return fail('Use Google account recovery.',403)
@@ -186,18 +213,25 @@ async function handle(req,env){
   return result.meta.changes?reply({recovery}):fail('Sign in again',401)
  }
  if(path==='/api/tracking'&&method==='POST'){
+  if(body.action==='retry')return reply(await syncPortal(s.code))
   const {ticket,action,version}=body
   if(!int(ticket)||!['issue','revoke'].includes(action))return fail('Invalid tracking request')
   if(action==='revoke'){
-   await sql('DELETE FROM tracking WHERE code=? AND ticket=?',s.code,ticket).run()
-   return reply({ok:true})
+   await DB.batch([
+    sql('UPDATE shops SET feed_pending=1 WHERE code=? AND EXISTS(SELECT 1 FROM tracking WHERE code=? AND ticket=? AND shared=1)',s.code,s.code,ticket),
+    sql('DELETE FROM tracking WHERE code=? AND ticket=?',s.code,ticket)
+   ])
+   return reply({ok:true,pending:!!(await syncPortal(s.code)).pending})
   }
   if(version!==s.version||!view(s).data.jobs.some(j=>j.id===ticket))return fail('Reload the repair before sharing.',409)
   const key=uuid()+uuid(),expires=now+7*86400
-  const result=await sql(`INSERT OR REPLACE INTO tracking(code,ticket,proof,expires)
-   SELECT code,?,?,? FROM shops WHERE code=? AND version=? AND digest=? AND status='Active'`,
-   ticket,await token(key),expires,s.code,version,s.digest).run()
-  return result.meta.changes?reply({key,expires}):fail('Reload the repair before sharing.',409)
+  const result=await sql(`INSERT OR REPLACE INTO tracking(code,ticket,proof,expires,shared)
+   SELECT code,?,?,?,? FROM shops WHERE code=? AND version=? AND digest=? AND status='Active'`,
+   ticket,await token(key),expires,portal?1:0,s.code,version,s.digest).run()
+  if(!result.meta.changes)return fail('Reload the repair before sharing.',409)
+  const sync=await syncPortal(s.code)
+  if(sync.pending)return reply({pending:true})
+  return reply({key,expires,url:portal?env.REPAIR_PORTAL_URL+'/#'+sync.channel+'.'+key:undefined})
  }
  const highest=w=>Math.max(w.lastTicket||0,...w.jobs.map(j=>j.id))
  async function save(workspace,expected,restore=false){
@@ -214,13 +248,15 @@ async function handle(req,env){
    (?=1 OR expires<=? OR ticket IN (SELECT value FROM json_each(?))) AND
    EXISTS(SELECT 1 FROM shops WHERE code=? AND version=? AND digest=? AND status='Active')`,
    s.code,restore?1:0,now,JSON.stringify(changed),s.code,expected,s.digest)
-  const [,,saved]=await DB.batch([
+  const [,,,saved]=await DB.batch([
+   sql('UPDATE shops SET feed_pending=1 WHERE code=? AND version=? AND EXISTS(SELECT 1 FROM tracking WHERE code=? AND shared=1)',s.code,expected,s.code),
    revoke,
    sql("INSERT INTO snapshots SELECT code,version,workspace,? FROM shops WHERE code=? AND version=? AND digest=? AND status='Active'",now,s.code,expected,s.digest),
    sql("UPDATE shops SET workspace=?,version=version+1 WHERE code=? AND version=? AND digest=? AND status='Active' RETURNING version",workspace,s.code,expected,s.digest),
    sql('DELETE FROM snapshots WHERE code=? AND version<(SELECT version-10 FROM shops WHERE code=?)',s.code,s.code)
   ])
-  return saved.results.length?reply({version:expected+1}):stale()
+  if(!saved.results.length)return stale()
+  return reply({version:expected+1,pending:!!(await syncPortal(s.code)).pending})
  }
  if(path==='/api/shop'&&method==='PUT'){
   if(!valid(body)||highest(body)<highest(view(s).data))return fail('Check your ticket and inventory values.')

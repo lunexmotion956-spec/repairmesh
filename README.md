@@ -124,5 +124,18 @@ Open **Repairs → Slip** on a saved ticket.
 
 - **Invoice** appears for approved repairs marked Ready or Delivered. Use **Print / Save as PDF** and choose the PDF destination in the print dialog. Parts are included in the quote. The invoice reflects the current ticket and payment balance. It is a non-tax service document, without GST calculations or a permanent accounting ledger.
 - **Share update** previews a dated message with the shop name, repair number and stage. Copy it or open WhatsApp, choose the recipient and review before sending. No invoice or customer details are attached automatically.
-- **Add tracking link** is available on hosted accounts. The link shows the current stage and next step when opened or refreshed. Anyone who can access the site and has the link can read this information for seven days. A private site still requires site access. For customers outside the site, send the dated message without adding a link. Browser-only and loopback previews use text updates.
+- **Add tracking link** is available on hosted accounts. The link shows the current stage and next step when opened or refreshed. With the separate public portal configured, anyone with a new link can read this information for seven days. Earlier private links still require workshop access. If the portal is unavailable, use the dated message without a link. Browser-only and loopback previews use text updates.
 - **Revoke link** stops access. Replacing a link, changing the customer, phone or device, or restoring the shop also invalidates the corresponding links. Already shared messages and downloaded documents remain with their recipients.
+
+
+## Analytics and stock alerts
+
+Choose **Analytics** to view repairs opened in the last 7, 30 or 90 days, or all repairs. Payments are current amounts on those tickets. The balance includes approved jobs only. Both exclude cancellations. Average turnaround measures calendar days between opening and delivery for completed jobs with valid dates.
+
+**Review low stock** filters the Parts list to available quantities at or below their reorder levels. Update stock after a delivery. The alert clears when stock exceeds the threshold. Alerts appear inside the app.
+
+## Public status portal
+
+Issue a new link from **Repairs → Slip → Share update → Add tracking link**. Customers can open the link directly or paste it at [RepairMesh status](https://repairmesh-status.cottongenet4.chatgpt.site/). Refresh the page to check for changes.
+
+If the workshop displays **Tracking sync pending**, a remote link may still show an earlier status or remain active after revocation. Choose **Retry sync** and confirm success. If issuing a link failed, generate a fresh one after retrying. Suspension hides statuses after the sync succeeds. Existing unexpired links can resume on reactivation.

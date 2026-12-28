@@ -8,6 +8,7 @@ db.exec(fs.readFileSync('drizzle/0001_admin.sql','utf8'))
 db.exec(fs.readFileSync('drizzle/0002_identity.sql','utf8'))
 db.exec(fs.readFileSync('drizzle/0003_recovery.sql','utf8'))
 db.exec(fs.readFileSync('drizzle/0004_tracking.sql','utf8'))
+db.exec(fs.readFileSync('drizzle/0005_feeds.sql','utf8'))
 const DB={prepare(q){let s=db.prepare(q);function bind(...args){return{first:()=>s.get(...args),run:()=>({meta:s.run(...args)}),all:()=>({results:s.all(...args)})}}return {...bind(),bind}},batch:rows=>rows.map(x=>x.all())}
 function client(env={}){
  let cookie='',code=''
@@ -251,3 +252,62 @@ output=''
 actions.invoice(0)
 assert.equal(output,'')
 console.log('PASS live tracking isolation, expiry, rotation, revocation, invoice balance and WhatsApp privacy')
+
+const dashboard=new Function('sum','states',uiScript.slice(uiScript.indexOf('function lowParts('),uiScript.indexOf('function alerts('))+';return {lowParts,report}')((rows,fn)=>rows.reduce((n,r)=>n+fn(r),0),['Ready','Delivered','Cancelled'])
+const jobSample={status:'Ready',opened:'2026-12-22',approval:'Approved',paid:100,fee:350}
+const metrics=dashboard.report([jobSample,{...jobSample,status:'Cancelled'},{...jobSample,opened:'2026-12-21'},
+ {...jobSample,approval:'Pending'},{...jobSample,status:'Delivered',closed:'2026-12-24',paid:350}],7,'2026-12-28')
+assert.deepEqual([metrics.count,metrics.paid,metrics.due,metrics.average],[4,550,250,'2.0'])
+assert.equal(dashboard.report([],30,'2026-12-28').average,'—')
+assert.deepEqual(dashboard.lowParts([{stock:3,low:3},{stock:4,low:3},{stock:0,low:0}]).map(p=>p.index),[2,0])
+console.log('PASS reporting window, payment totals, approved balance, turnaround and stock thresholds')
+
+// Run the two Workers with independent databases and only the normal HTTP contract.
+const remote=(await import('./portal/worker/index.js')).default
+const remoteDb=new DatabaseSync(':memory:')
+remoteDb.exec(fs.readFileSync('portal/drizzle/0000_status.sql','utf8'))
+const syncEnv={REPAIR_SYNC_KEY:crypto.randomUUID(),REPAIR_PORTAL_URL:'https://status.example.test'}
+const remoteEnv={...syncEnv,DB:{prepare:q=>({bind:(...args)=>({run:()=>remoteDb.prepare(q).run(...args),first:()=>remoteDb.prepare(q).get(...args)})})}}
+const connected=client(syncEnv)
+await connected('auth/login','POST',{...creds,password:newPassword})
+const send=(url,init)=>{
+ assert.equal(url,syncEnv.REPAIR_PORTAL_URL+'/sync')
+ assert(!init.body.includes('Example')&&!init.body.includes('Panel'))
+ return remote.fetch(new Request(url,init),remoteEnv)
+}
+try{
+ globalThis.fetch=send
+ const publicLink=await connected('tracking','POST',{...trackingRequest,version:18})
+ const [channel,key]=new URL(publicLink.url).hash.slice(1).split('.')
+ const readStatus=()=>remote.fetch(new Request(syncEnv.REPAIR_PORTAL_URL+'/status',{method:'POST',body:JSON.stringify({key,channel})}),remoteEnv)
+ assert.equal((await (await readStatus()).json()).status,'Ready')
+ const changedJob=(await connected('shop')).data
+ changedJob.jobs[0].status='In repair'
+ await connected('shop?version=18','PUT',changedJob)
+ assert.equal((await (await readStatus()).json()).status,'In repair')
+ globalThis.fetch=async()=>{throw Error('Offline')}
+ assert((await connected('tracking','POST',{action:'revoke',ticket:1})).pending)
+ assert((await connected('shop')).pending)
+ globalThis.fetch=send
+ await connected('tracking','POST',{action:'retry'})
+ assert.equal((await readStatus()).status,404)
+ assert.equal((await connected('shop')).pending,false)
+}finally{globalThis.fetch=saved;remoteDb.close()}
+console.log('PASS public portal integration, private data exclusion, live edits and offline revoke retry')
+
+const controls={}
+const lookupControl=id=>controls[id]??={value:'',style:{},selectedIndex:0}
+const desk=new Function('$','account',uiScript.slice(uiScript.indexOf('const esc='),uiScript.indexOf('function securitySettings('))+
+ ';db=demo();return {go,toggleLow,db,render}',)(lookupControl,null)
+desk.go(7)
+assert.match(controls['#list'].innerHTML,/Repair performance/)
+assert.match(controls['#alerts'].innerHTML,/Review low stock/)
+desk.toggleLow()
+assert.match(controls['#list'].innerHTML,/A54 display/)
+assert.doesNotMatch(controls['#list'].innerHTML,/USB-C port/)
+desk.db.parts[1].stock=3
+desk.render()
+assert.equal(controls['#alerts'].innerHTML,'')
+desk.go(0)
+assert.match(controls['#list'].innerHTML,/Pavilion/)
+console.log('PASS dashboard rendering, stock drilldown, restocking and desk navigation')

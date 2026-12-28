@@ -1,0 +1,1 @@
+CREATE TABLE feeds(channel TEXT PRIMARY KEY, revision INTEGER NOT NULL, entries TEXT NOT NULL);
