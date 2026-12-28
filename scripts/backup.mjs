@@ -12,7 +12,7 @@ export async function copyDatabase(source,destination){
     await backup(input,destination)
     const copy=new DatabaseSync(destination)
     try {
-      copy.exec('BEGIN; DELETE FROM sessions; DELETE FROM google_challenges; COMMIT')
+      copy.exec('BEGIN; DELETE FROM sessions; DELETE FROM tracking; DELETE FROM google_challenges; COMMIT')
       if(copy.prepare('PRAGMA integrity_check').get().integrity_check!=='ok')
         throw Error('Integrity check failed')
     } finally {copy.close()}

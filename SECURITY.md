@@ -13,3 +13,7 @@ This alpha is for evaluation with fictional data. Use a private GitHub vulnerabi
 ## Recovery and retention
 
 Treat a recovery code like a password. Only its SHA-256 digest is stored. Codes remain valid until used or replaced. Password registration does not verify email ownership. Never send a code to a maintainer. Previous workspace revisions can retain deleted customer records for up to ten more saves, indefinitely for inactive shops. Apply access controls and retention rules to all database copies. A restored database can contain obsolete account permissions, password hashes and recovery codes. Review access and rotate credentials before resuming use.
+
+## Tracking links
+
+The tracking URL holds a bearer token in its fragment. The browser posts the token to the status endpoint. The database stores a digest. Keep request bodies out of logs. A recipient can forward the link. Opening WhatsApp shares the prepared message, including any link, with that service. Confirm the recipient and revoke access when needed. Site access restrictions apply independently. Expired tokens fail at read time and are cleaned up on the next shop save.

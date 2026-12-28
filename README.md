@@ -88,7 +88,7 @@ Run `npm test` on Node 24. This builds the Worker, exercises SQLite, uses simula
 
 The local server keeps data in data/workshop.sqlite. Browser-local records are separate. Exported JSON contains private information. Keep databases and exports outside commits. Changing computers does not migrate existing browser data.
 
-The pilot uses a 90 KB workspace limit per shop. Password registration does not verify email ownership. Billing and tax invoices are outside this pilot. This alpha has no public production deployment recipe. See [SECURITY.md](SECURITY.md) before adapting it to a hosted environment.
+The pilot uses a 90 KB workspace limit per shop. Password registration does not verify email ownership. Subscription billing and tax invoices are outside this pilot. This alpha has no public production deployment recipe. See [SECURITY.md](SECURITY.md) before adapting it to a hosted environment.
 
 ## Contributing and licensing
 
@@ -116,4 +116,13 @@ Keep a protected copy on a separate device. To restore, stop the local server an
 node scripts/backup.mjs data/backup-01.sqlite data/restored.sqlite
 ```
 
-Move the original database and any matching WAL, SHM and journal files together to a safe location before renaming the restored copy to workshop.sqlite in data/. Restart with npm start. Review permissions and credentials before use. The copy clears sessions and pending Google challenges. It includes every shop, password hashes and historical recovery state. This command applies only to local SQLite.
+Move the original database and any matching WAL, SHM and journal files together to a safe location before renaming the restored copy to workshop.sqlite in data/. Restart with npm start. Review permissions and credentials before use. The copy clears sessions, tracking links and pending Google challenges. It includes every shop, password hashes and historical recovery state. This command applies only to local SQLite.
+
+## Customer updates and invoices
+
+Open **Repairs → Slip** on a saved ticket.
+
+- **Invoice** appears for approved repairs marked Ready or Delivered. Use **Print / Save as PDF** and choose the PDF destination in the print dialog. Parts are included in the quote. The invoice reflects the current ticket and payment balance. It is a non-tax service document, without GST calculations or a permanent accounting ledger.
+- **Share update** previews a dated message with the shop name, repair number and stage. Copy it or open WhatsApp, choose the recipient and review before sending. No invoice or customer details are attached automatically.
+- **Add tracking link** is available on hosted accounts. The link shows the current stage and next step when opened or refreshed. Anyone who can access the site and has the link can read this information for seven days. A private site still requires site access. For customers outside the site, send the dated message without adding a link. Browser-only and loopback previews use text updates.
+- **Revoke link** stops access. Replacing a link, changing the customer, phone or device, or restoring the shop also invalidates the corresponding links. Already shared messages and downloaded documents remain with their recipients.

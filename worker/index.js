@@ -26,6 +26,49 @@ function valid(w){
  (j.status!=='Delivered'||j.paid===j.fee)&&(j.status!=='Cancelled'||!j.paid&&!j.qty))&&new Set(w.jobs.map(j=>j.id)).size===w.jobs.length
 }
 const adminPage=/*ADMIN*/""
+const trackingPage=`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Repair status · RepairMesh</title>
+<style>
+body{background:#eff5f5;color:#13273c;font:16px/1.55 system-ui;margin:0}
+main{margin:10vh auto;padding:20px;max-width:460px}
+section{margin-top:18px;padding:28px;background:white;border:1px solid #dae5e6;border-radius:18px}
+b{color:#006759}h1{line-height:1.2;margin:8px 0 16px}small{display:block;color:#56667a;font-size:14px}
+button{background:#007767;border:none;border-radius:10px;padding:12px 20px;color:white;font:inherit;margin-top:24px;cursor:pointer}
+</style><main><b>RepairMesh</b><section aria-live="polite"><small id="number">Repair status</small>
+<h1 id="stage">Checking repair…</h1><p id="note"></p><small id="checked"></small>
+<button id="refresh">Refresh status</button></section><p>Keep this link private.</p></main>
+<script>
+const key=location.hash.slice(1)
+const el=id=>document.getElementById(id)
+async function lookup(){
+ el('refresh').disabled=true
+ try{
+  const response=await fetch('/api/track',{method:'POST',headers:{'Content-Type':'application/json','X-RepairMesh':'1'},body:JSON.stringify({key})})
+  if(!response.ok)throw Error()
+  const data=await response.json()
+  el('number').textContent='Repair #'+data.ticket
+  el('stage').textContent=data.status
+  el('note').textContent=data.next
+  el('checked').textContent='Checked '+new Date().toLocaleString()
+ }catch{
+  el('number').textContent='Repair status'
+  el('stage').textContent='Status unavailable'
+  el('note').textContent='Check your connection or ask the workshop for a new link.'
+  el('checked').textContent=''
+ }finally{el('refresh').disabled=false}
+}
+el('refresh').onclick=lookup
+lookup()
+</script></html>`
+const nextSteps={
+ 'Received':'The workshop has received your device.',
+ 'In repair':'Your repair is in progress.',
+ 'Waiting for part':'Work will continue when the part is available.',
+ 'Ready':'Contact the workshop to arrange pickup.',
+ 'Delivered':'Your device has been handed back.',
+ 'Cancelled':'This repair has been cancelled.'
+}
 async function handle(req,env){
  const {DB}=env
  const sql=(q,...args)=>args.length?DB.prepare(q).bind(...args):DB.prepare(q)
@@ -36,6 +79,7 @@ async function handle(req,env){
  }
 
  const url=new URL(req.url),path=url.pathname,method=req.method
+ if(path==='/track'&&method==='GET')return new Response(trackingPage,{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Frame-Options':'DENY'}})
  if(['/','/register','/login'].includes(path)&&['GET','HEAD'].includes(method))return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}})
  if(!path.startsWith('/api/'))return fail('Not found',404)
  if(req.headers.get('X-RepairMesh')!=='1')return fail('Invalid request',403)
@@ -49,6 +93,16 @@ async function handle(req,env){
  if(path==='/api/admin')return manage(DB,sql,method,body,now,env.GOOGLE_WEB_CLIENT_ID)
  const session=req.headers.get('cookie')?.match(/(?:^|;\s*)__Host-repairmesh=([a-f0-9]{64})(?:;|$)/)?.[1]||''
  const token=async value=>hex(await crypto.subtle.digest('SHA-256',bytes(value)))
+ if(path==='/api/track'&&method==='POST'){
+  const unavailable=()=>fail('Status unavailable',404)
+  if(typeof body.key!=='string'||!/^[a-f0-9]{64}$/.test(body.key))return unavailable()
+  const row=await sql(`SELECT ticket,workspace FROM tracking JOIN shops USING(code)
+   WHERE proof=? AND expires>? AND status='Active'`,await token(body.key),now).first()
+  if(!row)return unavailable()
+  const job=JSON.parse(row.workspace).jobs.find(j=>j.id===row.ticket)
+  if(!job||!Object.hasOwn(nextSteps,job.status))return unavailable()
+  return reply({ticket:job.id,status:job.status,next:nextSteps[job.status]})
+ }
  const cookie=value=>'__Host-repairmesh='+value+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+(value?28800:0)
  if(method==='GET'&&path==='/api/auth/google-config'){
   const client=await webClient(sql,env)
@@ -131,12 +185,37 @@ async function handle(req,env){
   const result=await sql("UPDATE shops SET recovery_hash=? WHERE code=? AND digest=? AND status='Active'",await token(recovery),s.code,s.digest).run()
   return result.meta.changes?reply({recovery}):fail('Sign in again',401)
  }
+ if(path==='/api/tracking'&&method==='POST'){
+  const {ticket,action,version}=body
+  if(!int(ticket)||!['issue','revoke'].includes(action))return fail('Invalid tracking request')
+  if(action==='revoke'){
+   await sql('DELETE FROM tracking WHERE code=? AND ticket=?',s.code,ticket).run()
+   return reply({ok:true})
+  }
+  if(version!==s.version||!view(s).data.jobs.some(j=>j.id===ticket))return fail('Reload the repair before sharing.',409)
+  const key=uuid()+uuid(),expires=now+7*86400
+  const result=await sql(`INSERT OR REPLACE INTO tracking(code,ticket,proof,expires)
+   SELECT code,?,?,? FROM shops WHERE code=? AND version=? AND digest=? AND status='Active'`,
+   ticket,await token(key),expires,s.code,version,s.digest).run()
+  return result.meta.changes?reply({key,expires}):fail('Reload the repair before sharing.',409)
+ }
  const highest=w=>Math.max(w.lastTicket||0,...w.jobs.map(j=>j.id))
- async function save(workspace,expected){
+ async function save(workspace,expected,restore=false){
   const stale=()=>fail('Another edit was saved. Reload and reapply.',409)
   if(expected!==s.version)return stale()
   if(bytes(workspace).length>90000)return fail('Workspace too large to restore.',413)
-  const [,saved]=await DB.batch([
+  // Do not carry a customer's link across a restore or a change of identity.
+  const updated=new Map(JSON.parse(workspace).jobs.map(j=>[j.id,j]))
+  const changed=view(s).data.jobs.filter(j=>{
+   const next=updated.get(j.id)
+   return !next||['customer','phone','device'].some(k=>j[k]!==next[k])
+  }).map(j=>j.id)
+  const revoke=sql(`DELETE FROM tracking WHERE code=? AND
+   (?=1 OR expires<=? OR ticket IN (SELECT value FROM json_each(?))) AND
+   EXISTS(SELECT 1 FROM shops WHERE code=? AND version=? AND digest=? AND status='Active')`,
+   s.code,restore?1:0,now,JSON.stringify(changed),s.code,expected,s.digest)
+  const [,,saved]=await DB.batch([
+   revoke,
    sql("INSERT INTO snapshots SELECT code,version,workspace,? FROM shops WHERE code=? AND version=? AND digest=? AND status='Active'",now,s.code,expected,s.digest),
    sql("UPDATE shops SET workspace=?,version=version+1 WHERE code=? AND version=? AND digest=? AND status='Active' RETURNING version",workspace,s.code,expected,s.digest),
    sql('DELETE FROM snapshots WHERE code=? AND version<(SELECT version-10 FROM shops WHERE code=?)',s.code,s.code)
@@ -161,7 +240,7 @@ async function handle(req,env){
   const w=JSON.parse(row.workspace)
   if(!valid(w))return fail('Invalid backup.')
   if(highest(w)<highest(view(s).data))w.lastTicket=highest(view(s).data)
-  return save(JSON.stringify(w),body.expected)
+  return save(JSON.stringify(w),body.expected,true)
  }
  if(path==='/api/network'&&method==='GET'){
   return reply((await sql('SELECT * FROM requests WHERE sender=? OR recipient=? ORDER BY rowid DESC',s.code,s.code).all()).results)

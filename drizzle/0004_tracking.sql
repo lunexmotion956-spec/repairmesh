@@ -1,0 +1,1 @@
+CREATE TABLE tracking(code TEXT NOT NULL, ticket INTEGER NOT NULL, proof TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, PRIMARY KEY(code,ticket));

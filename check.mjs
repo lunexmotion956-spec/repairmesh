@@ -7,6 +7,7 @@ db.exec(fs.readFileSync('drizzle/0000_workshops.sql','utf8'))
 db.exec(fs.readFileSync('drizzle/0001_admin.sql','utf8'))
 db.exec(fs.readFileSync('drizzle/0002_identity.sql','utf8'))
 db.exec(fs.readFileSync('drizzle/0003_recovery.sql','utf8'))
+db.exec(fs.readFileSync('drizzle/0004_tracking.sql','utf8'))
 const DB={prepare(q){let s=db.prepare(q);function bind(...args){return{first:()=>s.get(...args),run:()=>({meta:s.run(...args)}),all:()=>({results:s.all(...args)})}}return {...bind(),bind}},batch:rows=>rows.map(x=>x.all())}
 function client(env={}){
  let cookie='',code=''
@@ -194,3 +195,59 @@ for(let n=3;n<15;n++)await a('shop?version='+n,'PUT',{...s.data,shop:'Trial '+n}
 assert.deepEqual((await a('backups')).map(r=>r.version),[14,13,12,11,10,9,8,7,6,5])
 assert.equal(db.prepare('SELECT count(*) AS n FROM snapshots WHERE code=?').get(s.code).n,10)
 console.log('PASS isolated snapshots, stale restore protection, undo and ten-revision retention')
+
+const visitor=client()
+const trackingRequest={action:'issue',ticket:1,version:15}
+await visitor('tracking','POST',trackingRequest,401)
+await b('tracking','POST',{...trackingRequest,version:0},409)
+await a('tracking','POST',{...trackingRequest,version:14},409)
+const issueLink=version=>a('tracking','POST',{...trackingRequest,version})
+const link1=await issueLink(15)
+assert.match(link1.key,/^[a-f0-9]{64}$/)
+assert.equal((await visitor('track','POST',link1)).status,'Received')
+await visitor('track','POST',{key:'1'},404)
+const link2=await issueLink(15)
+await visitor('track','POST',link1,404)
+const ready=structuredClone(s.data)
+ready.jobs[0].status='Ready'
+ready.jobs[0].approval='Approved'
+await a('shop?version=15','PUT',ready)
+assert.deepEqual(await visitor('track','POST',link2),{ticket:1,status:'Ready',next:'Contact the workshop to arrange pickup.'})
+await b('tracking','POST',{action:'revoke',ticket:1})
+assert.equal((await visitor('track','POST',link2)).status,'Ready')
+await a('tracking','POST',{action:'revoke',ticket:1})
+await visitor('track','POST',link2,404)
+const link3=await issueLink(16)
+db.prepare('UPDATE tracking SET expires=0').run()
+await visitor('track','POST',link3,404)
+const link4=await issueLink(16)
+ready.jobs[0].phone='000'
+await a('shop?version=16','PUT',ready)
+await visitor('track','POST',link4,404)
+const link5=await issueLink(17)
+await a('backups/restore','POST',{version:16,expected:17})
+await visitor('track','POST',link5,404)
+const trackingResponse=await worker.fetch(new Request('https://test/track'),{DB})
+assert.equal(trackingResponse.status,200)
+assert.match(trackingResponse.headers.get('cache-control'),/no-store/)
+new Function((await trackingResponse.text()).split('<script>')[1].split('</script>')[0])
+const markup=fs.readFileSync('workshop.html','utf8')
+const uiScript=markup.split('<script>')[1].split('</script>')[0]
+new Function(uiScript)
+let output=''
+const invoiceRecord={...ready.jobs[0],customer:'<Client>',fee:12599,paid:5000}
+const actions=new Function('db','show','account','hosted',uiScript.slice(uiScript.indexOf('const esc='),uiScript.indexOf('const states='))+
+ uiScript.slice(uiScript.indexOf('function invoice('),uiScript.indexOf('function slip('))+';return {invoice,shareRepair}')(
+ {shop:'Workshop & Co',jobs:[invoiceRecord]},(_,v)=>output=v,false,false)
+actions.invoice(0)
+assert.match(output,/₹75.99/)
+assert.match(output,/&lt;Client&gt;/)
+assert.match(output,/window.print/)
+actions.shareRepair(0)
+assert.match(output,/wa.me/)
+assert(!output.includes('Client')&&!output.includes('Panel')&&!output.includes('₹'))
+invoiceRecord.status='Cancelled'
+output=''
+actions.invoice(0)
+assert.equal(output,'')
+console.log('PASS live tracking isolation, expiry, rotation, revocation, invoice balance and WhatsApp privacy')

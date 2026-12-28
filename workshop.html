@@ -19,7 +19,9 @@ dialog{width:min(550px,96vw);max-height:92dvh;border:0;border-radius:18px;paddin
 dialog::backdrop{background:#10213799}form{margin-top:15px}.full{grid-column:1/-1}hr{border:0;border-top:1px solid #dde3ea;margin:18px 0}
 #query{flex:1;width:100%}#list{margin-top:18px}#list section{margin-top:12px}footer{margin:30px 0;font-size:13px;color:#607084}
 @media(max-width:660px){.stats{grid-template-columns:1fr 1fr;gap:8px}article,section{padding:12px}nav{flex-wrap:wrap;gap:1px}nav button{padding:8px}nav button{white-space:nowrap}form{grid-template-columns:1fr}article div{flex-basis:65%}header small{font-size:11px}#query{flex-basis:100%}}
-@media print{header,main,.actions{display:none}dialog[open]{position:static;max-height:none;width:100%;overflow:visible}dialog::backdrop{background:white}}
+.bill{font-size:16px;margin:20px 0}.bill .row{margin:12px 0}.bill .row:last-of-type{font-size:21px;color:#006759}
+#content textarea{width:100%;margin:12px 0}#content a.primary{border-radius:9px;text-decoration:none;font-weight:600}
+@media print{body{background:white}header,main,.actions{display:none!important}dialog[open]::backdrop{display:none}dialog[open] .bill:before{content:"Service invoice";display:block;font-size:26px;font-weight:bold}dialog[open]{position:static;max-height:none;width:100%;overflow:visible}dialog::backdrop{background:white}}
 .auth{max-width:510px;margin:18px auto;padding:clamp(16px,4vw,30px)}
 .auth h1{margin-top:18px}.auth a{color:#006759}.auth summary{cursor:pointer;font-weight:600}.auth details{border-top:1px solid #dae0ea;padding-top:15px}
 .fields{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px}
@@ -1541,6 +1543,13 @@ Customers|ગ્રાહકો|ग्राहक
 Parts|પાર્ટ્સ|पुर्जे
 Partners|ભાગીદારો|साझेदार
 Guides|માર્ગદર્શિકા|गाइड
+Invoice|ઇન્વૉઇસ|इनवॉइस
+Share update|અપડેટ મોકલો|अपडेट साझा करें
+Copy update|અપડેટ કૉપી કરો|अपडेट कॉपी करें
+Add tracking link|ટ્રેકિંગ લિંક ઉમેરો|ट्रैकिंग लिंक जोड़ें
+Revoke link|લિંક રદ કરો|लिंक रद्द करें
+Back to slip|સ્લિપ પર પાછા જાઓ|पर्ची पर वापस जाएँ
+Print / Save as PDF|પ્રિન્ટ / PDF સાચવો|प्रिंट / PDF सहेजें
 Settings|સેટિંગ્સ|सेटिंग्स
 Network|નેટવર્ક|नेटवर्क
 Repair desk|મરામત ડેસ્ક|मरम्मत डेस्क
@@ -1940,7 +1949,7 @@ function forgot(){
 function backups(){
  runAction(async()=>{
   const rows=await api('backups')
-  show('Restore backup',rows.length?'<p>Restoring replaces shop records and saves your current revision. Account access and network referrals stay unchanged.</p>'+rows.map(r=>
+  show('Restore backup',rows.length?'<p>Restoring replaces shop records and saves your current revision. Live tracking links will stop working. Account access and network referrals stay unchanged.</p>'+rows.map(r=>
    '<section><b>Revision '+r.version+'</b> · '+esc(new Date(r.created*1000).toLocaleString())+
    '<p>'+r.repairs+' repairs · '+r.parts+' parts · '+r.partners+' partners · '+r.guides+' guides</p><button onclick="restoreRevision('+r.version+')">Restore revision '+r.version+'</button></section>').join(''):'<p>No backups yet. Your first saved change creates one.</p>')
  })
@@ -2040,6 +2049,47 @@ function qr(payload){
  for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(code.isDark(y,x))path+='M'+x+' '+y+'h1v1h-1z'
  return '<svg aria-label="Status snapshot" width="164" viewBox="-4 -4 '+(n+8)+' '+(n+8)+'" shape-rendering="crispEdges"><path d="'+path+'"/></svg>'
 }
+function invoice(i){
+ const j=db.jobs[i]
+ if(j.approval!=='Approved'||!['Ready','Delivered'].includes(j.status))return
+ const line=(label,value)=>'<div class="row"><span>'+label+'</span><strong>'+value+'</strong></div>'
+ show('Service invoice','<div class="bill"><div class="row"><h2>'+esc(db.shop)+'</h2><b>INV-'+j.id+'</b></div>'+
+  '<p>Printed '+date()+' · Repair #'+j.id+'</p><hr><small>Bill to</small><h2>'+esc(j.customer)+'</h2>'+
+  '<p>'+esc(j.device)+' · '+esc(j.status)+'</p><hr>'+
+  line('Repair including parts',money(j.fee))+
+  (j.part?'<p>Includes '+esc(j.part)+' × '+j.qty+'</p>':'')+
+  line('Paid',money(j.paid))+'<hr>'+line('Balance due',money(j.fee-j.paid))+
+  '<p>Service invoice only. No tax breakdown.</p></div>'+
+  '<div class="row actions"><button onclick="slip('+i+')">Back to slip</button><button class="primary" onclick="window.print()">Print / Save as PDF</button></div>')
+}
+function statusMessage(j,shop,link=''){
+ return [shop,'Repair #'+j.id+' · '+j.status,'As of '+date(),link].filter(Boolean).join('\n')
+}
+function shareRepair(i,link=''){
+ const j=db.jobs[i],message=statusMessage(j,db.shop,link)
+ const canTrack=account&&hosted&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)
+ show('Customer update','<p>Review the update and choose the customer in WhatsApp. Nothing is sent automatically.</p>'+
+  '<textarea aria-label="Customer update" readonly rows="6" onclick="this.select()">'+esc(message)+'</textarea>'+
+  '<div class="row"><button onclick="copyUpdate()">Copy update</button><a class="primary" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text='+encodeURIComponent(message)+'">Open WhatsApp</a></div>'+
+  (canTrack?'<hr><h2>Live tracking</h2><p>Only people with site access can open links. Each link lasts 7 days. Creating a new link replaces the previous one.</p>'+
+   '<div class="row">'+(link?'':('<button onclick="tracking('+i+',true)">Add tracking link</button>'))+
+   '<button onclick="tracking('+i+',false)">Revoke link</button></div>':
+   '<p>Live links require a hosted shop. You can share the dated update here.</p>')+
+  '<hr><button onclick="slip('+i+')">Back to slip</button>')
+}
+async function copyUpdate(){
+ const field=$('#content textarea')
+ try{await navigator.clipboard.writeText(field.value);alert('Update copied.')}
+ catch{field.select();alert('Select and copy the update manually.')}
+}
+function tracking(i,issue){
+ if(!confirm(issue?'Replace any previous link for this repair?':'Disable the current link for this repair?'))return
+ runAction(async()=>{
+  const result=await api('tracking','POST',{action:issue?'issue':'revoke',ticket:db.jobs[i].id,version})
+  shareRepair(i,issue?location.origin+'/track#'+result.key:'')
+  if(!issue)alert('Tracking link disabled.')
+ })
+}
 function slip(i){
  const j=db.jobs[i]
  let warranty='No active warranty'
@@ -2052,7 +2102,10 @@ function slip(i){
  show('Service slip','<hr><h2>'+esc(db.shop)+'</h2><p>#'+j.id+' · Opened '+j.opened+' · '+j.status+'</p><b>'+esc(j.customer)+'</b><p>'+esc(j.device)+' · '+esc(j.issue)+'</p>'+
  (j.part?'<p>'+esc(j.part)+' × '+j.qty+'</p>':'')+
  (j.status==='Cancelled'?'Cancelled':'<hr>Quote ('+j.approval+') · '+money(j.fee)+'<br>Paid · '+money(j.paid)+'<br><b>Balance · '+money(j.fee-j.paid)+'</b>')+
- '<p>'+warranty+'</p>'+qr(snapshot)+'<p>Offline snapshot · '+date()+'<br>Service summary only. No tax invoice.</p><div class="actions row"><button class=primary onclick="window.print()">Print / PDF</button>'+(j.partner?'<button onclick="handoff('+i+')">Partner note</button>':'')+'</div>')
+ '<p>'+warranty+'</p>'+qr(snapshot)+'<p>Offline snapshot · '+date()+'<br>Service summary only. No tax invoice.</p><div class="actions row"><button class=primary onclick="window.print()">Print / PDF</button>'+
+ '<button onclick="shareRepair('+i+')">Share update</button>'+
+ (j.approval==='Approved'&&['Ready','Delivered'].includes(j.status)?'<button onclick="invoice('+i+')">Invoice</button>':'')+
+ (j.partner?'<button onclick="handoff('+i+')">Partner note</button>':'')+'</div>')
 }
 function handoff(i){
  const j=db.jobs[i]
