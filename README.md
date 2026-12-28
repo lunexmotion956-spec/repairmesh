@@ -1,16 +1,30 @@
-# RepairMesh
+![RepairMesh — open-source repair desk](docs/banner.webp)
 
-A repair desk for independent workshops. Track a job from intake to pickup, reserve a part and refer specialist work to another shop without sending the customer’s contact details.
+# <img src="docs/logo.svg" width="36" alt=""> RepairMesh
 
-**Alpha 0.3.0-alpha.1** · English with partial Gujarati and Hindi translations · Use fictional data.
+[![RepairMesh tests](https://github.com/lunexmotion956-spec/repairmesh/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/lunexmotion956-spec/repairmesh/actions/workflows/test.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-007767)](LICENSE)
+[![Node.js 24](https://img.shields.io/badge/Node.js-24-17394a)](package.json)
+
+RepairMesh helps independent repair shops track jobs, reserve parts and refer specialist work to a partner without sharing customer contact details.
+
+**v0.3.0-alpha.1** · Use fictional data. English with partial Gujarati and Hindi translations.
+
+[Run locally](#run-locally) · [Try a referral](#try-a-referral) · [Report a bug](https://github.com/lunexmotion956-spec/repairmesh/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/lunexmotion956-spec/repairmesh/issues/new?template=feature_request.yml)
+
+![Repair desk with five fictional jobs from intake through delivery](docs/desk.jpg)
 
 ## Run locally
 
-Install Node.js 24 with npm. From the folder containing package.json run
+Install Node.js 24 with npm. If you have Git, run
 
 ```sh
+git clone https://github.com/lunexmotion956-spec/repairmesh.git
+cd repairmesh
 npm start
 ```
+
+Alternatively, download the source ZIP, extract it and run `npm start` from the folder containing `package.json`.
 
 Open [Register shop](http://127.0.0.1:8787/register). No package installation, cloud account or API key is needed. The app uses Node’s built-in SQLite support. A warning about experimental SQLite support is expected on some Node releases. Stop the server with Ctrl+C. Restart with the same command.
 
@@ -29,6 +43,29 @@ The referral contains shop codes, ticket number, category, time, request ID and 
 - Single-part reservations, low-stock flags, repair guides, partner contacts and network referrals.
 - Offline demo and local browser workspace via workshop.html. Accounts and the network require the server.
 - Hosted adapters for Google sign-in, administrator approvals, suspension, session revocation and manual plan labels. The development server disables Google and administrator access by default.
+
+<details>
+<summary>See how the parts inventory flags low stock</summary>
+
+![A fictional A54 display stock level triggers a reorder flag](docs/parts.jpg)
+
+</details>
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A[Workshop browser] -->|Device only| B[Browser storage]
+  A -->|Local account| C[Node.js loopback server]
+  C --> D[Shared request handlers]
+  E[Hosted workshop browser] --> F[Hosted Worker]
+  G[Owner dashboard] -->|Verified identity| F
+  F --> D
+  D -->|Local adapter| H[SQLite]
+  D -->|Hosted binding| I[D1]
+```
+
+Local and hosted installations use separate databases. The diagram shows two ways to run the same request handlers. The local server keeps administrator access disabled.
 
 ## Tests and layout
 

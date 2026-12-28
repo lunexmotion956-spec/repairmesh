@@ -1,0 +1,27 @@
+name: Bug report
+description: Report unexpected behavior using fictional workshop data.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: Do not post passwords, customer records, exports or security issues here. See SECURITY.md for private reporting.
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      placeholder: "Alpha 1, local server, Node 24, Chrome on Windows"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start with a fictional shop. Include the screen and action that caused the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+    validations:
+      required: true
